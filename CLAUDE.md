@@ -454,7 +454,7 @@ puntatori può fallire — se fallisse dopo, il clic andrebbe perso.
 |---|---|---|---|
 | Cielo sereno | `PARAMS.soglia` | 0.10–0.21 | è anche il comando del silenzio |
 | Vento | `PARAMS.ventoX` | 0–2.5 | `ventoY = ventoX * 0.18` |
-| Grana | `PARAMS.passo` | 5–20 px | chiama `Cielo.resize()`; `fattoreGriglia()` tiene ferme le nuvole |
+| Grana | `PARAMS.passo` | 5–20 px | chiama `Cielo.resize()`; `fattoreGriglia()` tiene ferme **dimensione e velocità** delle nuvole, non la posizione (vedi sotto) |
 | Ampiezza nuvole | `PARAMS.scalaForma` | 0.115–0.035 | `scalaMassa` segue (×0.267) |
 | Muta | `PARAMS.morphMassa` | 0–0.030 | quanto in fretta muta la copertura |
 | Bande | — | — | mostra/nasconde il righello; sta tutto su una riga (`.controllo.linea`), nome a sinistra e interruttore a destra |
@@ -487,6 +487,18 @@ Due avvertenze emerse provando:
 - **Grana a 5px su schermo largo** fa ~23.000 puntini: misurati 8,9 ms per fotogramma
   (contro 2,1 ms alla grana di partenza). Sta dentro i 60 fps ma è il limite; se serve
   altro margine, il costo è tutto in `Cielo.render`.
+- **Muovere la *Grana* sposta il cielo** (trovato lavorando al video dimostrativo,
+  dicembre 2026). `CampoNuvole.densita` è funzione di `(col - dx)`, dove `col` è
+  l'*indice* di colonna: a parità di fase accumulata, cambiare `PARAMS.passo` cambia
+  l'indice che compete a ogni pixel, e il campo salta altrove di colpo. Misurato: con
+  le stesse fasi, la stessa riga di pixel dà `0.33 0.73 0.85 0.50 0.14 …` a passo 9 e
+  `0.74 0.51 0.32 0.44 0.53 …` a passo 6. `fattoreGriglia()` fa quel che il commento
+  promette — i puntini s'infittiscono senza che le nuvole rimpiccioliscano né
+  rallentino — ma non conserva la posizione. Per il video è bastato tenere la *Grana*
+  fuori dal copione; **in pagina sarebbe un ritocco di due righe** (riscalare
+  `Cielo.phaseX/phaseY` di `vecchioPasso / nuovoPasso` dentro il cursore, così
+  `dx · passo` resta invariato), ma è una modifica all'app e **va decisa con Valerio**:
+  oggi il gesto è uno stacco, e c'è chi potrebbe volerlo tale.
 
 ### Taratura del legame cielo→suono (misurata, non a occhio)
 
@@ -502,6 +514,108 @@ poche voci o nessuna; cielo coperto = insieme fitto. Il valore di partenza dello
 stato portato da 45% a 30% perché a 45% il cielo resta a lungo vuoto e l'app tace.
 Misurato a 30%: in 35 s tutte e sei le voci hanno suonato, cinque frasi diverse, fino a
 sei note simultanee, ~5 note al secondo, 60 fps stabili.
+
+## Il materiale per Instagram (novembre–dicembre 2026)
+
+Quattro cartelle fuori dall'app, che non la toccano e non le servono.
+
+- **`carosello/`** — quattro tavole 1080×1350: la prima è la sola finestra (un
+  rettangolo di nuvole in 4:5), le altre tre portano il testo bianco centrato.
+  `genera.html` ha **una copia incollata** di `PARAMS` e `CampoNuvole`: se si
+  tocca il campo nell'app, va riallineata a mano. `didascalia.md` tiene la
+  divisione del testo, la didascalia del post e i ritocchi fatti alle parole.
+- **`carosello2/`** — tre tavole, solo testo bianco centrato: due portano un
+  secondo brano di Valerio e la terza è il richiamo («prova *Nuvole*, link in
+  bio»). Non avendo tavole con la finestra, `genera.html` **non ha la copia del
+  campo**: è il file più leggero dei tre e non invecchia con l'app.
+- **`carosello3/`** — sei tavole alternate: tre finestre con tre cieli
+  diversi (552 · 216 · 60) e tre citazioni altrui — Baudelaire, Maraini,
+  Bashō — ciascuna col nome di chi l'ha scritta, **nello stesso corpo su
+  tutt'e tre**, perché la firma sia un elemento costante del carosello e non
+  un testo che si gonfia col variare della citazione. Qui `genera.html`
+  **non ha la copia del campo**: carica `../reel/motore.js`, che `estrai.py`
+  ricava da `index.html` a ogni scatto. È la via da preferire d'ora in avanti
+  per qualunque tavola con nuvole — il primo carosello resta l'unico con una
+  copia da riallineare a mano. I cieli li sceglie `scegli.js` con i criteri
+  della *tavola ferma*, che non sono quelli del video: copertura fra il 24 e
+  il 40 per cento e nuvola in **tutti e nove** i settori, perché un cielo
+  tutto da una parte, su un'immagine grande e immobile, si legge come un
+  errore. (Su 600 semi ne restano 28; il 487 del primo carosello è fra quelli,
+  il che dice che il criterio è quello di allora.)
+- **`reel/`** — la macchina dei video, con **tre formati**: il *reel* verticale
+  1080×1920 a pieno campo (`./gira.sh`), il *post* 4:5 1080×1350 con la
+  finestra in alto, **il righello delle bande** dell'app sotto di essa e il
+  testo in basso (`./posta.sh`), e il *dimostrativo* 4:5 in cui si vede
+  **l'app intera che lavora**, comandi compresi (`./mostra.sh`).
+  Qui il motore **non è una copia**: `estrai.py` lo prende da `index.html` a
+  ogni ripresa. Il suono è reso in un `OfflineAudioContext` e i fotogrammi sono
+  disegnati a mano, perché una registrazione dello schermo perderebbe
+  fotogrammi e non sarebbe mai due volte la stessa. Immagine e suono stanno
+  insieme perché la deriva è lineare e la fase all'istante t si scrive in
+  chiuso (`fase0 + vento·k·t`) nelle due metà. Tutto il resto — e le due
+  trappole trovate provando, l'intreccio di AVAssetWriter e il bitrate che
+  impasta i puntini — sta in `reel/README.md`.
+
+**Una cosa da sapere se si cambia un valore di partenza del pannello**: il reel
+li ripete (`statoDiPartenza()` in `audio.html`, e le righe gemelle in testa a
+`fotogrammi.js`), perché PARAMS e AUDIO nudi non sono quel che si sente
+entrando. Vanno cambiati anche lì, o il video smette di somigliare all'app.
+
+**Il righello del post lo scrive la simulazione del suono.** `audio.html`, oltre
+al WAV, fotografa a ogni fotogramma che cosa sta leggendo ciascuna voce e con
+quale strumento (`bande.json`): la targhetta che si legge è davvero la frase che
+si sente. Le targhette non si compongono in Node — non c'è da rasterizzare un
+carattere — ma le disegna Chrome tutte insieme in un atlante, e `fotogrammi.js`
+ritaglia quella che serve ricavandone la copertura dal confronto col celeste.
+L'ordine delle targhette è `posta.js: chiavi()`, chiamata da tutt'e due i lati.
+Le iniziali degli strumenti si leggono da `index.html` (`sig.*`), così un
+rinominato le segue.
+
+**Nel post le bande del suono sono quelle della finestra**, non del fotogramma:
+ad `audio.html` si passa la misura del vetro, così il cielo che si sente è
+quello che si vede dentro il contorno. La geometria della pagina sta tutta in
+`posta.js` — genera lui lo strato fermo e dice lui dove vanno i puntini — e il
+contorno bianco è dello strato fermo, non dei fotogrammi: nessun puntino lo
+scavalca.
+
+**Il dimostrativo non si disegna: si riprende.** Negli altri due video i puntini
+li disegna Node, perché il soggetto è il cielo; là il soggetto è lo strumento, e
+un pannello di diciassette comandi ridisegnato a mano sarebbe una copia che
+invecchia al primo ritocco dell'interfaccia. Disegna perciò `index.html` stessa,
+aperta in un Chrome senza schermo e fotografata un fotogramma per volta a
+1404×1755, rasterizzata a 1080/1404 (la misura più stretta in cui l'app sta
+tutta in un 4:5 con la finestra alla sua larghezza piena). Al browser si tolgono
+di mano tre orologi — il `loop` del Cielo, le animazioni del CSS
+(`document.getAnimations()`, in pausa e avanzate di 1/fps a fotogramma) e il
+motore audio, che in pagina **non suona affatto**: il suono resta quello di
+`audio.html`, e allo scheduler si sostituisce lo stato che quella simulazione ha
+registrato. Righello e quadrante dicono perciò esattamente quel che si sente.
+La coreografia dei comandi sta in `copione.js` ed è l'unica partitura; i valori
+sono quelli degli `input`, e **a tradurli è il pannello vero**, in un passaggio
+a sé che scrive `copione.json`. Il resto — l'inquadratura, la Grana lasciata
+fuori, la trappola del `.value` nel contesto offline — sta in `reel/README.md`.
+
+**Il cielo del reel non si sceglie a occhio**: gli strumenti li decide lo
+spessore della nuvola, quindi un cielo rado non fa mai sentire il Soffio
+(misurato sul 487, quello del carosello: 203 note e zero Soffio in un minuto).
+Si simulano i cieli come li leggerebbe `Suono` e si guarda in quali dei quattro
+tratti dell'asse cadono. Scelto il **341** per il reel. Per il post vale lo
+stesso criterio più uno: serve una nuvola **distinta** con cielo aperto accanto,
+perché il testo dice che una nuvola entra in una banda e un muro bianco non lo
+mostrerebbe. Scelto l'**80**. Per il dimostrativo lo stesso lavoro lo fa
+`scegli.js`, che legge le bande come le leggerebbe `Suono` senza creare un solo
+nodo audio (un seme al secondo invece che a venti). Lì il criterio ha **due
+colonne in più**, i primi tre secondi e gli ultimi sei: contano più del mezzo,
+perché il primo secondo decide se si guarda e gli ultimi sono il giunto del giro,
+e non guardarli è costato una ripresa. Scelto il **17**; resta in cartella anche
+il **21**, che ha l'apertura più bella e si svuota sulla chiusa.
+
+**Le *Voci* non si muovono nel copione** (scelta di Valerio, dicembre 2026).
+`Suono.impostaVoci` ricostruisce le bande da capo: le voci in corso si congedano
+tutte insieme e l'insieme riparte dal silenzio. Trascinando il comando da sei a
+dieci lo si fa quattro volte di fila, e in mezzo al video si apre un buco. In
+pagina quello strappo si accetta, perché è un gesto che si decide di fare; in un
+video sembra un difetto.
 
 ## Prossimi passi possibili (da discutere con Valerio)
 

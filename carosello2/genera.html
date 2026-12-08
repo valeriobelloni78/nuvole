@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Nuvole · carosello 2</title>
+<!--
+  Generatore delle immagini del secondo carosello. Una tavola per volta:
+  ?n=1 … ?n=3. Qui non ci sono nuvole da disegnare — tutte e tre le tavole
+  sono testo bianco sul cielo — e perciò questo file NON contiene una copia
+  di CampoNuvole, come invece il primo carosello è costretto a fare: non
+  c'è nulla da riallineare se l'app cambia.
+
+  Le tavole si scattano con `./scatta.sh`.
+-->
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; }
+  body {
+    background: #5e9bc9;
+    color: #ffffff;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .tavola { position: relative; width: 1080px; height: 1350px; }
+
+  /* Il testo e nient'altro: centrato nel cielo, senza marchio e senza piede,
+     come nel primo carosello. La misura è più corta della tavola — una riga
+     lunga 900 px non si segue — e il blocco resta centrato. */
+  .testo {
+    position: absolute; inset: 0;
+    padding: 96px;
+    display: flex; flex-direction: column; justify-content: center;
+    align-items: center;
+    text-align: center;
+    font-weight: 300;
+    color: rgba(255, 255, 255, 0.96);
+  }
+  /* `balance` ripartisce le righe invece di riempirle una per una: senza, la
+     prima tavola finiva con «cielo,» da solo in fondo, e una riga orfana al
+     centro di un cielo vuoto si vede più di quanto si vede un testo. */
+  .testo p { max-width: 800px; text-wrap: balance; }
+  .testo p + p { margin-top: 1em; }
+  .testo em { font-style: italic; }
+</style>
+</head>
+<body>
+<div class="tavola" id="tavola"></div>
+
+<script>
+"use strict";
+
+/* Le tre tavole. `misura` è il corpo, `righe` l'interlinea: il corpo cresce
+   dove le parole sono poche, perché una tavola corta con il corpo della
+   tavola lunga sembra una pagina lasciata a metà.
+   Il periodo è uno solo e si spezza dove si spezza la sintassi — dopo
+   «del cielo,» — così la prima tavola chiude una proposizione intera e la
+   virgola in fondo dice da sé che il discorso continua. */
+const TAVOLE = [
+  { misura: 46, righe: 1.56, testo: [
+    "La loro indulgenza sorniona aiuta i pensieri a volare via per gli altipiani del cielo,"
+  ]},
+
+  { misura: 36, righe: 1.62, testo: [
+    "gli animi sensibili, al loro arrivo, si sentono sollevati dalle terrene valli e si lasciano trasportare dal loro distratto abbraccio verso paesaggi placidi e più quieti stati d’animo."
+  ]},
+
+  { misura: 52, righe: 1.50, testo: [
+    "prova <em>Nuvole</em>,<br>link in bio"
+  ]}
+];
+
+(function () {
+  let n = 1;
+  try { n = parseInt(new URLSearchParams(location.search).get("n"), 10) || 1; } catch (e) {}
+  n = Math.min(TAVOLE.length, Math.max(1, n));
+  const t = TAVOLE[n - 1];
+
+  const testo = document.createElement("div");
+  testo.className = "testo";
+  testo.style.fontSize = t.misura + "px";
+  testo.style.lineHeight = t.righe;
+  testo.innerHTML = t.testo.map((p) => "<p>" + p + "</p>").join("");
+  document.getElementById("tavola").appendChild(testo);
+})();
+</script>
+</body>
+</html>

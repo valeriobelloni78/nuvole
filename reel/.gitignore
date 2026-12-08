@@ -1,0 +1,18 @@
+# Tutto quel che si rifà da sé con ./gira.sh
+motore.js
+monta
+suono.wav
+suono.txt
+*.mp4
+*.raw
+sfondo.html
+sfondo.png
+post-*.mp4
+atlante.html
+atlante.png
+bande.json
+copione.json
+stato.json
+mostra-*.mp4
+sbircia
+mostra-*.png

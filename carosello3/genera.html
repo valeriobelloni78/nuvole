@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Nuvole · carosello 3</title>
+<!--
+  Generatore delle immagini del terzo carosello. Una tavola per volta:
+  ?n=1 … ?n=6, e `?seme=` per provare un altro cielo senza toccare il file.
+
+  Sei tavole, alternate: finestra, testo, finestra, testo, finestra, testo.
+  Le tre finestre portano tre cieli diversi; i tre testi sono citazioni
+  altrui, e non parole di Valerio — per questo sotto ognuna c'è il nome di
+  chi l'ha scritta, nello stesso corpo su tutt'e tre le tavole.
+
+  IL CAMPO NON È COPIATO. Il primo carosello si porta dentro una copia di
+  PARAMS e CampoNuvole, che va riallineata a mano ogni volta che l'app
+  cambia; qui si carica `../reel/motore.js`, che `estrai.py` ricava da
+  index.html a ogni scatto. Una sorgente sola, e nessuna copia che invecchia.
+
+  Le tavole si scattano con `./scatta.sh`.
+-->
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; }
+  body {
+    background: #5e9bc9;
+    color: #ffffff;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .tavola { position: relative; width: 1080px; height: 1350px; }
+
+  /* ---- Le tavole della finestra -------------------------------------
+     Il vetro è 1000x1250, cioè 4:5 al pixel come la tavola che lo contiene:
+     i margini non sono uniformi (40 di fianco, 50 sopra e sotto) proprio
+     perché la proporzione resti quella e non le si avvicini soltanto. */
+  .vetro {
+    position: absolute; left: 40px; top: 50px;
+    width: 1000px; height: 1250px;
+    line-height: 0;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+  }
+  .vetro canvas { display: block; }
+
+  /* ---- Le tavole del testo ------------------------------------------ */
+  .testo {
+    position: absolute; inset: 0;
+    padding: 96px;
+    display: flex; flex-direction: column; justify-content: center;
+    align-items: center;
+    text-align: center;
+    font-weight: 300;
+    color: rgba(255, 255, 255, 0.96);
+  }
+  /* `balance` ripartisce le righe invece di riempirle una per una: senza,
+     una tavola finisce con una parola sola in fondo, e una riga orfana al
+     centro di un cielo vuoto si vede più di quanto si vede un testo. */
+  .testo p { max-width: 800px; text-wrap: balance; }
+
+  /* Il nome di chi ha scritto. Corpo FISSO, uguale su tutt'e tre le tavole,
+     mentre il corpo della citazione cambia con la sua lunghezza: così il
+     nome è un elemento costante del carosello — si riconosce scorrendo — e
+     non un testo che si gonfia e si sgonfia di tavola in tavola. Sta più
+     basso e più in ombra perché non è la citazione: la firma. */
+  .autore {
+    margin-top: 58px;
+    font-size: 25px;
+    line-height: 1.4;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.72);
+  }
+  .testo em { font-style: italic; }
+  /* Quel che non si spezza mai: una parola composta col trattino (il
+     browser la spezzerebbe volentieri lì, e «là-bas» andrebbe a capo in
+     due pezzi, proprio nel punto in cui la frase guarda lontano) e
+     l'articolo che altrimenti resterebbe solo in fondo a una riga. */
+  .unito { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="tavola" id="tavola"></div>
+
+<script src="../reel/motore.js"></script>
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ */
+/*  Le sei tavole                                                      */
+/* ------------------------------------------------------------------ */
+/* I semi sono quelli di `?cielo=` nell'app, scelti misurando con
+   `scegli.js`: copertura fra il 24 e il 40 per cento e nuvola presente in
+   tutti e nove i settori della tavola.
+   Per i testi, `misura` è il corpo e `righe` l'interlinea: il corpo cresce
+   dove le parole sono poche, perché una tavola corta con il corpo della
+   tavola lunga sembra una pagina lasciata a metà. */
+const TAVOLE = [
+  { seme: 552 },
+
+  { misura: 44, righe: 1.52,
+    testo: "J’aime les nuages… les nuages qui passent… <span class=\"unito\">là-bas…</span> les merveilleux nuages\u202f!",
+    autore: "Charles Baudelaire" },
+
+  { seme: 216 },
+
+  { misura: 35, righe: 1.62,
+    testo: "Il tipico Tappeto si presenta come un gran mare di nuvoli generalmente immobili, sfolgoranti luce e soffici come una coltre. Separano dal mondo. <span class=\"unito\">Le cime</span> delle montagne ne emergono come isole.",
+    autore: "Fosco Maraini" },
+
+  { seme: 60 },
+
+  { misura: 46, righe: 1.58,
+    testo: "Le nubi di tanto in tanto<br>ci danno riposo<br>mentre guardiamo la luna.",
+    autore: "Matsuo Bashō" }
+];
+
+/* La grana della tavola è più larga di quella dell'app (16 px contro 9), e i
+   raggi la seguono: un'immagine da 1080 px vista su un telefono è rimpicciolita
+   quasi tre volte, e alla grana dell'app i puntini vi si impastano. Così invece
+   arrivano all'occhio della stessa misura con cui si vedono sullo schermo. */
+const PASSO = 16;
+
+function disegna(seme) {
+  const scatola = document.getElementById("vetro");
+  const canvas = document.getElementById("cielo");
+  const cw = scatola.clientWidth, ch = scatola.clientHeight;
+  canvas.style.width = cw + "px";
+  canvas.style.height = ch + "px";
+  canvas.width = cw; canvas.height = ch;
+  const ctx = canvas.getContext("2d");
+
+  // lo stesso seme di `?cielo=`, con gli stessi tre moltiplicatori irrazionali
+  const n = Math.abs(seme) * 997;
+  const dx = (n * 0.7919) % 4000, dy = (n * 0.3571) % 4000, tm = (n * 1.6180) % 20000;
+
+  const cols = Math.floor((cw - PASSO) / PASSO) + 1;
+  const rows = Math.floor((ch - PASSO) / PASSO) + 1;
+  const offX = (cw - (cols - 1) * PASSO) / 2;
+  const offY = (ch - (rows - 1) * PASSO) / 2;
+  const k = PASSO / PARAMS.passo;
+  const rBase = PARAMS.raggioBase * k, rNuv = PARAMS.raggioNuvola * k;
+  const { celeste, nuvola } = PARAMS;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      // il campo è funzione della posizione in pixel: si campiona alla grana
+      // dell'app, altrimenti si vedrebbe un angolo di cielo ingrandito
+      const q = CampoNuvole.densita(c * k, r * k, dx, dy, tm);
+      const cr = Math.round(celeste.r + (nuvola.r - celeste.r) * q);
+      const cg = Math.round(celeste.g + (nuvola.g - celeste.g) * q);
+      const cb = Math.round(celeste.b + (nuvola.b - celeste.b) * q);
+      ctx.beginPath();
+      ctx.fillStyle = "rgb(" + cr + "," + cg + "," + cb + ")";
+      ctx.arc(offX + c * PASSO, offY + r * PASSO,
+              rBase + (rNuv - rBase) * q, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+(function () {
+  let n = 1;
+  try { n = parseInt(new URLSearchParams(location.search).get("n"), 10) || 1; } catch (e) {}
+  n = Math.min(TAVOLE.length, Math.max(1, n));
+  const t = TAVOLE[n - 1];
+  const tavola = document.getElementById("tavola");
+
+  if (t.seme !== undefined) {
+    // `?seme=` prova un altro cielo senza toccare il file: serve a sceglierlo
+    let seme = t.seme;
+    try {
+      const s = parseInt(new URLSearchParams(location.search).get("seme"), 10);
+      if (Number.isFinite(s)) seme = s;
+    } catch (e) {}
+    tavola.innerHTML = '<div class="vetro" id="vetro"><canvas id="cielo"></canvas></div>';
+    // il disegno dopo il layout: il vetro deve avere già la sua altezza
+    requestAnimationFrame(() => disegna(seme));
+    return;
+  }
+
+  const testo = document.createElement("div");
+  testo.className = "testo";
+  testo.style.fontSize = t.misura + "px";
+  testo.style.lineHeight = t.righe;
+  testo.innerHTML = "<p>" + t.testo + "</p>" +
+                    '<div class="autore">— ' + t.autore + "</div>";
+  tavola.appendChild(testo);
+})();
+</script>
+</body>
+</html>

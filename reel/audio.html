@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Nuvole · il minuto di suono</title>
+<style>
+  body { background:#5e9bc9; color:#fff; font:14px/1.6 "Helvetica Neue",Arial,sans-serif;
+         margin:0; padding:40px; }
+  pre  { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<pre id="esito">rendo…</pre>
+
+<script src="motore.js"></script>
+<script>
+"use strict";
+/* ------------------------------------------------------------------
+   Un minuto di Nuvole, reso fuori tempo reale.
+
+   Non è una registrazione dell'app: è l'app stessa — `motore.js` è estratto
+   da index.html — fatta suonare dentro un OfflineAudioContext, che rende i
+   sessanta secondi in pochi istanti e senza una sola perdita di fotogramma.
+
+   Il punto delicato è il tempo. Lo scheduler di Suono legge l'ora da
+   `ctx.currentTime` e il cielo da `Cielo.phaseX/phaseY/tempo`: in un contesto
+   offline la prima non scorre, e le seconde nell'app vengono accumulate da
+   requestAnimationFrame. Qui le une e le altre vengono dallo stesso orologio
+   finto, che avanza a passi di 25 ms — l'intervallo vero dello scheduler.
+   E poiché la deriva è una accumulazione lineare, la fase all'istante t si
+   può calcolare in chiuso: è la stessa formula che usa fotogrammi.js per
+   disegnare. Immagine e suono guardano perciò, istante per istante, lo stesso
+   identico cielo.
+------------------------------------------------------------------- */
+
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => { const v = parseFloat(Q.get(k)); return Number.isFinite(v) ? v : d; };
+
+const SEME    = num("seme", 487);
+const DURATA  = num("durata", 60);      // secondi
+const LARG    = num("w", 1080);
+const ALT     = num("h", 1920);
+const FPS     = num("fps", 30);         // per il righello: uno scatto a fotogramma
+/* Il video dimostrativo passa di qui con un copione: una tabella di valori,
+   un rigo per fotogramma, prodotta dal pannello vero (vedi mostra.js). Allora
+   non ci sono più né uno stato di partenza fermo né una deriva in forma
+   chiusa: a ogni fotogramma i comandi cambiano, e il suono li segue. */
+const COPIONE = Q.get("copione");
+const SR      = 44100;
+const PASSO_T = 0.025;                  // il passo dello scheduler dell'app
+const DISS_IN = 1.5;                    // la dissolvenza d'ingresso è di Suono.avvia
+const DISS_OUT = 2.0;                   // quella d'uscita la mettiamo qui
+
+/* --- il caso, ma ripetibile ---------------------------------------
+   Il motore sorteggia di continuo: quale frase prende una voce, quale
+   strumento, quante volte ripete, e perfino il rumore bianco del Soffio e la
+   risposta all'impulso del riverbero. Con Math.random vero, due riprese dello
+   stesso cielo darebbero due minuti diversi, e non si potrebbe rifare il video
+   dopo un ritocco. Qui il caso ha un seme, ed è lo stesso del cielo. */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+Math.random = mulberry32(Math.round(SEME * 997) | 0);
+
+/* --- lo stato in cui l'app si apre --------------------------------
+   PARAMS e AUDIO portano i valori scritti nel codice, ma all'avvio è il
+   pannello a imporre i propri: ogni cursore applica la sua formula appena
+   nasce. Le riga qui sotto sono quelle formule, con il valore di partenza di
+   ciascun comando — così il reel suona come l'app quando la si apre, e non
+   come i parametri nudi. Se si cambia un valore di partenza in index.html,
+   va cambiato anche qui. */
+function statoDiPartenza() {
+  PARAMS.soglia     = 0.10 + (30 / 100) * (0.21 - 0.10);   // Cielo sereno 30%
+  PARAMS.ventoX     = (36 / 100) * 2.5;                    // Vento 36%
+  PARAMS.ventoY     = PARAMS.ventoX * 0.18;
+  PARAMS.passo      = 9;                                   // Grana 9 px
+  PARAMS.scalaForma = 0.115 - (50 / 100) * 0.080;          // Ampiezza nuvole 50%
+  PARAMS.scalaMassa = PARAMS.scalaForma * 0.267;
+  PARAMS.morphMassa = (40 / 100) * 0.030;                  // Muta 40%
+
+  AUDIO.volume       = 55 / 100;                           // Volume 55%
+  AUDIO.voci         = 6;                                  // Voci 6
+  AUDIO.entra        = 0.28 - (64 / 100) * 0.25;           // Sensibilità 64%
+  AUDIO.esce         = AUDIO.entra * 0.4;
+  AUDIO.finestra     = 3;                                  // Dispersione 3 frasi
+  AUDIO.attesaFronte = 60 * Math.pow(0.06, 50 / 100);      // Avanzamento 50%
+  AUDIO.riverbero    = 38 / 100;                           // Riverbero 38%
+  AUDIO.lettureMin   = 1 + Math.round(0 / 100 * 6);        // Ripetizione 0% → 1–2
+  AUDIO.lettureMax   = AUDIO.lettureMin + 1 + Math.round(0 / 100 * 8);
+  AUDIO.apertura     = 50 / 50;                            // Apertura 50%
+  AUDIO.larghezza    = 100 / 100;                          // Larghezza 100%
+  AUDIO.colore       = 600 * Math.pow(30, 100 / 100);      // Colore 100%
+  AUDIO.respiro      = 0.4 * Math.pow(6.5, 50 / 100);      // Respiro 50%
+  AUDIO.registro     = 0;                                  // Registro 0 st
+  AUDIO.strumenti    = [true, true, true, true];
+}
+
+/* --- il cielo del reel --------------------------------------------
+   `Suono.aggiornaDensita` legge la finestra: le servono le fasi e quante
+   colonne e righe ha il campo. Qui la finestra è il fotogramma del video,
+   in piedi invece che sdraiata, e il campo si misura in unità di griglia
+   dell'app (un'unità = PARAMS.passo pixel), perché è in quelle unità che
+   CampoNuvole è scritto. */
+const Cielo = {
+  cols: Math.round(LARG / 9),
+  rows: Math.round(ALT / 9),
+  phaseX: 0, phaseY: 0, tempo: 0,
+};
+
+/* --- il copione, se c'è ---------------------------------------------
+   Un rigo per fotogramma: i valori che il pannello ha prodotto in PARAMS e in
+   AUDIO, quante colonne e righe ha il campo, e le tre fasi di deriva. Qui non
+   si traduce nulla — nessuna formula del pannello è ricopiata — si applica.
+
+   Tre parametri non si possono posare scrivendo `.value`: il riverbero, il
+   colore e il volume stanno su nodi condivisi, e l'intero giro di simulazione
+   avviene PRIMA che il contesto renda. Un `.value` scritto qui varrebbe per
+   tutti i quaranta secondi, e si sentirebbe l'ambiente già aperto mentre la
+   manopola è ancora ferma. Si programmano quindi nel tempo, come fa ogni
+   inviluppo: `setValueAtTime` all'ora corrente. */
+function applica(rigo, prec) {
+  Object.assign(PARAMS, rigo.p);
+  const a = rigo.a;
+  for (const k in a) if (k !== "voci") AUDIO[k] = a[k];
+  Cielo.cols = rigo.g[0];
+  Cielo.rows = rigo.g[1];
+  Cielo.phaseX = rigo.f[0]; Cielo.phaseY = rigo.f[1]; Cielo.tempo = rigo.f[2];
+
+  if (!prec) return;
+  if (a.voci !== prec.a.voci) Suono.impostaVoci(a.voci);
+  if (a.riverbero !== prec.a.riverbero) Suono.invio.gain.setValueAtTime(a.riverbero, ORA.t);
+  if (a.colore !== prec.a.colore) Suono.filtro.frequency.setValueAtTime(a.colore, ORA.t);
+  if (a.volume !== prec.a.volume) Suono.master.gain.setValueAtTime(a.volume, ORA.t);
+  if (a.apertura !== prec.a.apertura) Suono.riallineaVoci();
+}
+
+/* Le tre fasi all'istante t. Stessa partenza di `Cielo.cieloIniziale` —
+   lo stesso numero di `?cielo=` — e stessa deriva di `Cielo.loop`, ma in
+   forma chiusa: `phaseX += ventoX * k * dt` ripetuto fa `ventoX * k * t`. */
+function fasiA(t) {
+  const n = Math.abs(SEME) * 997;
+  const k = 1 / fattoreGriglia();
+  Cielo.phaseX = (n * 0.7919) % 4000 + PARAMS.ventoX * k * t;
+  Cielo.phaseY = (n * 0.3571) % 4000 + PARAMS.ventoY * k * t;
+  Cielo.tempo  = (n * 1.6180) % 20000 + t;
+}
+
+/* --- l'orologio finto ---------------------------------------------- */
+const ORA = { t: 0 };
+
+async function rendi() {
+  statoDiPartenza();
+  const copione = COPIONE
+    ? await fetch(COPIONE).then((r) => r.json()) : null;
+
+  const vero = new OfflineAudioContext(2, Math.round(SR * DURATA), SR);
+  /* Al motore si passa un contesto che mente su una cosa sola: l'ora.
+     Tutto il resto — creare nodi, collegarli, programmare gli inviluppi —
+     va al contesto vero. `resume` e `suspend` non hanno senso qui. */
+  const finto = new Proxy(vero, {
+    get(t, p) {
+      if (p === "currentTime") return ORA.t;
+      if (p === "resume" || p === "suspend") return () => Promise.resolve();
+      const v = t[p];
+      return typeof v === "function" ? v.bind(t) : v;
+    }
+  });
+  const AC = window.AudioContext;
+  window.AudioContext = function () { return finto; };
+
+  // quante note, e di che strumento: serve a sapere se il minuto è vivo
+  const conto = [0, 0, 0, 0];
+  const notaVera = Suono.nota.bind(Suono);
+  Suono.nota = function (v, s, d, t) { conto[v.strumento]++; return notaVera(v, s, d, t); };
+
+  fasiA(0);
+  Suono.avvia();
+  clearInterval(Suono.timer);   // il polso dello scheduler lo battiamo noi
+  Suono.timer = null;
+  window.AudioContext = AC;
+
+  /* Il righello delle bande, fotogramma per fotogramma.
+
+     Nell'app è il pannello a guardare `Suono.voci` quattro volte al secondo;
+     qui non c'è pannello, e il video non può interrogare il motore dopo, a
+     suono già reso. Lo si fotografa quindi mentre suona: a ogni fotogramma,
+     che cosa sta leggendo ciascuna voce e con quale strumento. È la stessa
+     simulazione che produce il WAV, quindi la targhetta che si legge è
+     davvero la frase che si sta sentendo. */
+  const nFot = Math.round(DURATA * FPS);
+  const bande  = new Array(nFot).fill(null);
+  const fronti = new Array(nFot).fill(0);
+
+  let vociAccese = 0, campioni = 0;
+  if (copione) {
+    /* Con un copione il giro è scandito dai fotogrammi e non dal solo
+       scheduler: a ogni fotogramma si applica il suo rigo — uno per uno, in
+       ordine, anche quando nessun colpo di scheduler vi cade dentro, perché
+       l'immagine li attraversa tutti e i due lati devono vedere la stessa
+       successione di valori — poi si battono i colpi da 25 ms che stanno
+       dentro quel fotogramma, e si fotografa che cosa sta leggendo ogni voce.
+       I `setTimeout` del motore restano fuori gioco: qui il tempo non scorre,
+       e scatterebbero a caso durante il rendering. */
+    const timeout = window.setTimeout;
+    window.setTimeout = () => 0;
+    let t = 0, prec = null;
+    for (let f = 0; f < nFot; f++) {
+      ORA.t = t;
+      applica(copione.fotogrammi[f], prec);
+      prec = copione.fotogrammi[f];
+      const fine = Math.min(DURATA, (f + 1) / FPS);
+      while (t < fine) {
+        ORA.t = t;
+        Suono.tick();
+        campioni++;
+        vociAccese += Suono.voci.filter((v) => v.frase !== null).length;
+        t += PASSO_T;
+      }
+      bande[f]  = Suono.voci.map((v) => (v.frase ? [v.iFrase + 1, v.strumento] : null));
+      fronti[f] = Suono.fronte;
+    }
+    window.setTimeout = timeout;
+  } else {
+    for (let t = 0; t < DURATA; t += PASSO_T) {
+      ORA.t = t;
+      fasiA(t);
+      Suono.tick();
+      campioni++;
+      vociAccese += Suono.voci.filter((v) => v.frase !== null).length;
+      const f = Math.min(nFot - 1, Math.floor(t * FPS));
+      bande[f]  = Suono.voci.map((v) => (v.frase ? [v.iFrase + 1, v.strumento] : null));
+      fronti[f] = Suono.fronte;
+    }
+  }
+  // se un fotogramma è rimasto scoperto, tiene quel che c'era prima
+  for (let i = 0; i < bande.length; i++) {
+    if (!bande[i]) bande[i] = i ? bande[i - 1] : Suono.voci.map(() => null);
+  }
+
+  /* La dissolvenza d'uscita si programma ADESSO, a giro finito: se la si
+     mettesse prima, il primo `Suono.volume` del copione la cancellerebbe —
+     `cancelScheduledValues` non distingue fra una rampa e l'altra. */
+  const g = Suono.master.gain;
+  g.setValueAtTime(AUDIO.volume, DURATA - DISS_OUT);
+  g.linearRampToValueAtTime(0.0001, DURATA - 0.05);
+
+  return vero.startRendering().then((buf) => ({ buf, conto, campioni, vociAccese, bande, fronti }));
+}
+
+/* --- WAV 16 bit, stereo --------------------------------------------
+   Con una sola libertà presa sul suono dell'app: il guadagno. Nuvole suona
+   piano — picco intorno ai -12 dBFS, che su un impianto va benissimo e dentro
+   un telefono, fra un reel e l'altro, diventa un sussurro. Qui si porta il
+   picco a -1 dBFS e basta: è un guadagno, non una compressione, quindi la
+   dinamica fra una nuvola rada e un cielo chiuso resta quella che era. */
+const PICCO_MIRA = Math.pow(10, -1 / 20);
+
+function wav(buf) {
+  const n = buf.length, ch = buf.numberOfChannels, sr = buf.sampleRate;
+  const dati = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const scrivi = (o, s) => { for (let i = 0; i < s.length; i++) dati.setUint8(o + i, s.charCodeAt(i)); };
+  scrivi(0, "RIFF"); dati.setUint32(4, 36 + n * ch * 2, true); scrivi(8, "WAVE");
+  scrivi(12, "fmt "); dati.setUint32(16, 16, true); dati.setUint16(20, 1, true);
+  dati.setUint16(22, ch, true); dati.setUint32(24, sr, true);
+  dati.setUint32(28, sr * ch * 2, true); dati.setUint16(32, ch * 2, true);
+  dati.setUint16(34, 16, true);
+  scrivi(36, "data"); dati.setUint32(40, n * ch * 2, true);
+
+  const canali = [];
+  for (let c = 0; c < ch; c++) canali.push(buf.getChannelData(c));
+
+  let picco = 0, somma = 0;
+  for (let c = 0; c < ch; c++) {
+    const d = canali[c];
+    for (let i = 0; i < n; i++) {
+      const x = Math.abs(d[i]);
+      if (x > picco) picco = x;
+      somma += d[i] * d[i];
+    }
+  }
+  const guadagno = picco > 0 ? PICCO_MIRA / picco : 1;
+
+  let o = 44;
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < ch; c++) {
+      const s = Math.max(-1, Math.min(1, canali[c][i] * guadagno));
+      dati.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      o += 2;
+    }
+  }
+  return { bytes: dati.buffer, picco, guadagno, rms: Math.sqrt(somma / (n * ch)) };
+}
+
+const dB = (x) => (20 * Math.log10(Math.max(1e-9, x))).toFixed(1);
+
+rendi().then(({ buf, conto, campioni, vociAccese, bande, fronti }) => {
+  const w = wav(buf);
+  const nomi = ["Onda", "Vetro", "Legno", "Soffio"];
+  const note = conto.reduce((a, b) => a + b, 0);
+  const esito = [
+    "cielo " + SEME + " · " + DURATA + " s · " + SR + " Hz",
+    "note: " + note + " (" + nomi.map((x, i) => x + " " + conto[i]).join(" · ") + ")",
+    "voci accese in media: " + (vociAccese / campioni).toFixed(2) + " su " + AUDIO.voci,
+    "reso: picco " + dB(w.picco) + " dBFS · rms " + dB(w.rms) + " dBFS",
+    "nel file: +" + dB(w.guadagno) + " dB, picco -1.0 dBFS · rms "
+      + dB(w.rms * w.guadagno) + " dBFS",
+  ].join("\n");
+  document.getElementById("esito").textContent = esito;
+
+  /* Due nomi diversi perché sono due cose diverse: `bande.json` è il righello
+     disegnato a mano del post, `stato.json` è lo stato che il pannello vero
+     mostrerà da sé nel video dimostrativo — e porta anche il fronte. */
+  const righello = JSON.stringify(COPIONE
+    ? { fps: FPS, fotogrammi: bande, fronte: fronti }
+    : { fps: FPS, voci: AUDIO.voci, fotogrammi: bande });
+
+  return fetch("/salva?nome=suono.wav", { method: "POST", body: w.bytes })
+    .then(() => fetch("/salva?nome=" + (COPIONE ? "stato.json" : "bande.json"),
+                      { method: "POST", body: righello }))
+    .then(() => fetch("/salva?nome=suono.txt", { method: "POST", body: esito + "\n" }))
+    .then(() => { document.title = "FATTO"; });
+}).catch((e) => {
+  document.getElementById("esito").textContent = "ERRORE: " + e;
+  document.title = "ERRORE";
+});
+</script>
+</body>
+</html>
